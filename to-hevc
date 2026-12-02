@@ -1,0 +1,27 @@
+#!/bin/zsh
+# to-hevc — re-encode a video to HEVC (hardware, VideoToolbox) keeping resolution and fps.
+# Usage: to-hevc <input.mp4> [bitrate, default 1500k]
+# Output: "<input name> [HEVC].mp4" next to the input. Audio, metadata and thumbnail are copied.
+set -euo pipefail
+IN="$1"; BR="${2:-1500k}"
+OUT="${IN%.*} [HEVC].mp4"
+DUR=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$IN")
+FPS=$(ffprobe -v error -select_streams v:0 -show_entries stream=avg_frame_rate -of csv=p=0 "$IN" | awk -F/ '{print ($2? $1/$2 : $1)}')
+START=$(date +%s)
+echo "Input : $IN"
+echo "Output: $OUT"
+echo "HEVC $BR, same resolution/fps, audio copied"
+ffmpeg -nostdin -hide_banner -v info -stats -stats_period 2 -y -i "$IN" -map 0 -c copy -c:v:0 hevc_videotoolbox -b:v:0 "$BR" -tag:v:0 hvc1 \
+  "$OUT" 2>&1 |
+awk -v RS='\r' -v dur="$DUR" -v fps="$FPS" -v start="$START" '
+  match($0, /frame= *[0-9]+/) {
+    f=substr($0, RSTART+6, RLENGTH-6); t=f/fps   # time= is N/A when a thumbnail stream is present
+    p=t/dur*100; el=now()-start; eta=(p>0)? el*(100-p)/p : 0
+    printf "\r%6.2f%%  %s / %s  elapsed %s  ETA %s   ", p, hms(t), hms(dur), hms(el), hms(eta); fflush()
+    next
+  }
+  /[Ee]rror|[Ff]ailed|[Ii]nvalid/ { print "\n" $0 }
+  END { printf "\nfinished in %s\n", hms(now()-start) }
+  function now(  n){ "date +%s" | getline n; close("date +%s"); return n }
+  function hms(s){ return sprintf("%d:%02d:%02d", s/3600, (s%3600)/60, s%60) }'
+du -h "$IN" "$OUT"

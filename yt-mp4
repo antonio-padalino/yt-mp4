@@ -1,0 +1,47 @@
+#!/bin/zsh
+# yt-mp4 — download a YouTube video as a single .mp4 (H.264 video + AAC audio when available).
+#
+# Usage: yt-mp4 <url> [more urls...] [-o DIR] [-q MAX_HEIGHT]
+#   -o DIR         output folder (default: ~/Downloads)
+#   -q HEIGHT      cap resolution, e.g. 1080, 720 (default: best available)
+#   --update       update the bundled yt-dlp (see setup.sh)
+
+set -euo pipefail
+HERE="${0:A:h}"
+# Use a yt-dlp installed next to the script (.venv) if there is one, else the one on PATH.
+if [[ -x "$HERE/.venv/bin/yt-dlp" ]]; then YTDLP="$HERE/.venv/bin/yt-dlp"
+elif command -v yt-dlp >/dev/null; then YTDLP="$(command -v yt-dlp)"
+else echo "yt-dlp not found: run ./setup.sh or 'brew install yt-dlp'." >&2; exit 1; fi
+command -v ffmpeg >/dev/null || { echo "ffmpeg not found: 'brew install ffmpeg'." >&2; exit 1; }
+OUT="$HOME/Downloads"
+HEIGHT=""
+URLS=()
+
+while (( $# )); do
+  case "$1" in
+    -o) OUT="$2"; shift 2 ;;
+    -q) HEIGHT="$2"; shift 2 ;;
+    --update)
+      if [[ -x "$HERE/.venv/bin/pip" ]]; then exec "$HERE/.venv/bin/pip" install -q -U "yt-dlp[default]"
+      else echo "No bundled yt-dlp; update yours the way you installed it (e.g. brew upgrade yt-dlp)."; exit 0; fi ;;
+    -h|--help) sed -n '2,8p' "$0"; exit 0 ;;
+    *) URLS+=("$1"); shift ;;
+  esac
+done
+(( ${#URLS} )) || { sed -n '2,8p' "$0"; exit 1; }
+
+H=""; [[ -n "$HEIGHT" ]] && H="[height<=$HEIGHT]"
+# Prefer mp4-native streams (H.264/AAC, plays everywhere); fall back to best anything, remuxed/recoded to mp4.
+FORMAT="bv*${H}[vcodec^=avc1]+ba[acodec^=mp4a]/b${H}[ext=mp4]/bv*${H}+ba/b${H}"
+
+mkdir -p "$OUT"
+# yt-dlp needs a JavaScript runtime for YouTube; use Node if it's installed.
+JS=(); command -v node >/dev/null && JS=(--js-runtimes node)
+exec "$YTDLP" "${JS[@]}" \
+  -f "$FORMAT" \
+  --merge-output-format mp4 \
+  --remux-video mp4 \
+  --embed-metadata --embed-thumbnail \
+  --no-playlist \
+  -o "$OUT/%(title)s [%(id)s].%(ext)s" \
+  "${URLS[@]}"
